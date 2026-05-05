@@ -1,0 +1,596 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ==================== BLACKLIST ====================
+local blacklistedIDs = {
+    [142376088] = true,
+    -- Add more here if needed:
+    -- [694207800] = true,
+}
+
+-- Settings
+local PANEL_W = 400
+local PANEL_H = 550
+local ENTRY_HEIGHT = 78
+local RECENT_IGNORE_SECONDS = 2
+
+local lastSeen = {}
+local seenIDs = {}
+local toastResetTask = nil
+local currentPreviewSound = nil
+local sliderConnection = nil
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "HorriksLoggerGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+-- Main Panel
+local panel = Instance.new("Frame")
+panel.Size = UDim2.new(0, PANEL_W, 0, PANEL_H)
+panel.Position = UDim2.new(0.68, 0, 0.08, 0)
+panel.BackgroundColor3 = Color3.fromRGB(18, 18, 20)
+panel.BorderSizePixel = 0
+panel.Parent = screenGui
+
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 16)
+local panelStroke = Instance.new("UIStroke", panel)
+panelStroke.Color = Color3.fromRGB(60, 60, 65)
+panelStroke.Thickness = 1.5
+
+-- Header
+local header = Instance.new("Frame", panel)
+header.Size = UDim2.new(1, 0, 0, 100)
+header.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 16)
+
+-- Title
+local title = Instance.new("TextLabel", header)
+title.Size = UDim2.new(1, -20, 0, 38)
+title.Position = UDim2.new(0, 20, 0, 8)
+title.BackgroundTransparency = 1
+title.Text = "HORRIKS AUDIO LOGGER"
+title.TextColor3 = Color3.fromRGB(240, 240, 245)
+title.TextSize = 20
+title.Font = Enum.Font.GothamBlack
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Tabs
+local tabFrame = Instance.new("Frame", header)
+tabFrame.Size = UDim2.new(0, 172, 0, 32)
+tabFrame.Position = UDim2.new(0, 20, 0, 52)
+tabFrame.BackgroundTransparency = 1
+
+local tabLogger = Instance.new("TextButton", tabFrame)
+tabLogger.Size = UDim2.new(0.5, -4, 1, 0)
+tabLogger.BackgroundColor3 = Color3.fromRGB(100, 100, 110)
+tabLogger.Text = "Logger"
+tabLogger.TextColor3 = Color3.fromRGB(255, 255, 255)
+tabLogger.Font = Enum.Font.GothamBold
+tabLogger.TextSize = 15
+Instance.new("UICorner", tabLogger).CornerRadius = UDim.new(0, 8)
+
+local tabPreview = Instance.new("TextButton", tabFrame)
+tabPreview.Size = UDim2.new(0.5, -4, 1, 0)
+tabPreview.Position = UDim2.new(0.5, 4, 0, 0)
+tabPreview.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+tabPreview.Text = "Preview"
+tabPreview.TextColor3 = Color3.fromRGB(200, 200, 205)
+tabPreview.Font = Enum.Font.GothamBold
+tabPreview.TextSize = 15
+Instance.new("UICorner", tabPreview).CornerRadius = UDim.new(0, 8)
+
+-- Action Buttons
+local btnFrame = Instance.new("Frame", header)
+btnFrame.Size = UDim2.new(0, 150, 0, 34)
+btnFrame.Position = UDim2.new(1, -165, 0, 52)
+btnFrame.BackgroundTransparency = 1
+
+local function createHeaderButton(text, xOffset, color)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 34, 0, 34)
+    btn.Position = UDim2.new(0, xOffset, 0, 0)
+    btn.BackgroundColor3 = color or Color3.fromRGB(45, 45, 50)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(220, 220, 225)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 17
+    btn.Parent = btnFrame
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    Instance.new("UIStroke", btn).Color = Color3.fromRGB(80, 80, 85)
+    return btn
+end
+
+local btnClose   = createHeaderButton("X", 0, Color3.fromRGB(140, 40, 40))
+local btnClear   = createHeaderButton("↻", 38)
+local btnCopyAll = createHeaderButton("⧉", 76)
+local btnToggle  = createHeaderButton("−", 114)
+
+-- Search
+local searchBox = Instance.new("TextBox", header)
+searchBox.Size = UDim2.new(0.48, 0, 0, 30)
+searchBox.Position = UDim2.new(0, 20, 0, 8)
+searchBox.PlaceholderText = "Search players or IDs..."
+searchBox.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+searchBox.TextColor3 = Color3.fromRGB(220, 220, 225)
+searchBox.PlaceholderColor3 = Color3.fromRGB(130, 130, 135)
+searchBox.Font = Enum.Font.Gotham
+searchBox.TextSize = 14
+searchBox.ClearTextOnFocus = false
+Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 8)
+
+-- Content
+local content = Instance.new("Frame", panel)
+content.Size = UDim2.new(1, 0, 1, -100)
+content.Position = UDim2.new(0, 0, 0, 100)
+content.BackgroundTransparency = 1
+
+local loggerContent = Instance.new("Frame", content)
+loggerContent.Size = UDim2.new(1,0,1,0)
+loggerContent.BackgroundTransparency = 1
+
+local previewContent = Instance.new("Frame", content)
+previewContent.Size = UDim2.new(1,0,1,0)
+previewContent.BackgroundTransparency = 1
+previewContent.Visible = false
+
+local scroll = Instance.new("ScrollingFrame", loggerContent)
+scroll.Size = UDim2.new(1, -20, 1, -20)
+scroll.Position = UDim2.new(0, 10, 0, 10)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 5
+scroll.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 95)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+Instance.new("UIListLayout", scroll).Padding = UDim.new(0, 12)
+Instance.new("UIPadding", scroll).PaddingBottom = UDim.new(0, 10)
+
+-- Toast
+local toast = Instance.new("TextLabel", panel)
+toast.Size = UDim2.new(1, -40, 0, 34)
+toast.Position = UDim2.new(0.5, 0, 1, -46)
+toast.AnchorPoint = Vector2.new(0.5, 0)
+toast.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+toast.TextColor3 = Color3.fromRGB(230, 230, 235)
+toast.Font = Enum.Font.Gotham
+toast.TextSize = 14
+toast.BackgroundTransparency = 0.3
+Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
+
+local function setToast(text, autoReset)
+    if toastResetTask then task.cancel(toastResetTask) end
+    toast.Text = text
+    if autoReset then
+        toastResetTask = task.delay(3, function()
+            toast.Text = "HORRIKS AUDIO LOGGER"
+        end)
+    end
+end
+
+-- Tab Switching
+local function switchTab(toLogger)
+    loggerContent.Visible = toLogger
+    previewContent.Visible = not toLogger
+    tabLogger.BackgroundColor3 = toLogger and Color3.fromRGB(100, 100, 110) or Color3.fromRGB(45, 45, 50)
+    tabPreview.BackgroundColor3 = not toLogger and Color3.fromRGB(100, 100, 110) or Color3.fromRGB(45, 45, 50)
+    tabLogger.TextColor3 = toLogger and Color3.fromRGB(255,255,255) or Color3.fromRGB(200,200,205)
+    tabPreview.TextColor3 = not toLogger and Color3.fromRGB(255,255,255) or Color3.fromRGB(200,200,205)
+end
+
+tabLogger.MouseButton1Click:Connect(function() switchTab(true) end)
+tabPreview.MouseButton1Click:Connect(function() switchTab(false) end)
+
+-- ==================== PREVIEW TAB ====================
+local previewInput = Instance.new("TextBox", previewContent)
+previewInput.Size = UDim2.new(1, -32, 0, 45)
+previewInput.Position = UDim2.new(0, 16, 0, 25)
+previewInput.PlaceholderText = "Paste SoundId here..."
+previewInput.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+previewInput.TextColor3 = Color3.fromRGB(220, 220, 225)
+previewInput.Font = Enum.Font.Gotham
+previewInput.TextSize = 15
+Instance.new("UICorner", previewInput).CornerRadius = UDim.new(0, 10)
+
+local copyIdBtn = Instance.new("TextButton", previewContent)
+copyIdBtn.Size = UDim2.new(0.3, -8, 0, 48)
+copyIdBtn.Position = UDim2.new(0, 16, 0, 82)
+copyIdBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 75)
+copyIdBtn.Text = "📋 Copy ID"
+copyIdBtn.TextColor3 = Color3.fromRGB(230, 230, 235)
+copyIdBtn.Font = Enum.Font.GothamBold
+copyIdBtn.TextSize = 14
+Instance.new("UICorner", copyIdBtn).CornerRadius = UDim.new(0, 10)
+
+local playBtn = Instance.new("TextButton", previewContent)
+playBtn.Size = UDim2.new(0.34, -8, 0, 48)
+playBtn.Position = UDim2.new(0.32, 0, 0, 82)
+playBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 85)
+playBtn.Text = "▶ PLAY"
+playBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+playBtn.Font = Enum.Font.GothamBold
+playBtn.TextSize = 18
+Instance.new("UICorner", playBtn).CornerRadius = UDim.new(0, 10)
+
+local stopBtn = Instance.new("TextButton", previewContent)
+stopBtn.Size = UDim2.new(0.3, -8, 0, 48)
+stopBtn.Position = UDim2.new(0.68, 0, 0, 82)
+stopBtn.BackgroundColor3 = Color3.fromRGB(140, 45, 45)
+stopBtn.Text = "■ STOP"
+stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stopBtn.Font = Enum.Font.GothamBold
+stopBtn.TextSize = 18
+Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 10)
+
+local sliderTrack = Instance.new("Frame", previewContent)
+sliderTrack.Size = UDim2.new(1, -32, 0, 8)
+sliderTrack.Position = UDim2.new(0, 16, 0, 145)
+sliderTrack.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+Instance.new("UICorner", sliderTrack).CornerRadius = UDim.new(0, 4)
+
+local sliderFill = Instance.new("Frame", sliderTrack)
+sliderFill.Size = UDim2.new(0, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(170, 170, 175)
+Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(0, 4)
+
+local sliderKnob = Instance.new("Frame", sliderTrack)
+sliderKnob.Size = UDim2.new(0, 16, 0, 16)
+sliderKnob.Position = UDim2.new(0, -8, 0.5, -8)
+sliderKnob.BackgroundColor3 = Color3.fromRGB(230, 230, 235)
+Instance.new("UICorner", sliderKnob).CornerRadius = UDim.new(1,0)
+
+local timeLabel = Instance.new("TextLabel", previewContent)
+timeLabel.Size = UDim2.new(1, -32, 0, 20)
+timeLabel.Position = UDim2.new(0, 16, 0, 160)
+timeLabel.BackgroundTransparency = 1
+timeLabel.Text = "0:00 / 0:00"
+timeLabel.TextColor3 = Color3.fromRGB(180, 180, 185)
+timeLabel.Font = Enum.Font.Gotham
+timeLabel.TextSize = 14
+timeLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+local nowPlaying = Instance.new("TextLabel", previewContent)
+nowPlaying.Size = UDim2.new(1, -32, 0, 90)
+nowPlaying.Position = UDim2.new(0, 16, 0, 190)
+nowPlaying.BackgroundTransparency = 1
+nowPlaying.Text = "Nothing playing"
+nowPlaying.TextColor3 = Color3.fromRGB(200, 200, 205)
+nowPlaying.Font = Enum.Font.Gotham
+nowPlaying.TextSize = 15
+nowPlaying.TextWrapped = true
+
+local function formatTime(s)
+    return string.format("%d:%02d", math.floor(s/60), math.floor(s%60))
+end
+
+local function updateSlider()
+    if not currentPreviewSound then return end
+    local total = currentPreviewSound.TimeLength
+    local pos = currentPreviewSound.TimePosition
+    if total > 0 then
+        local p = pos / total
+        sliderFill.Size = UDim2.new(p, 0, 1, 0)
+        sliderKnob.Position = UDim2.new(p, -8, 0.5, -8)
+        timeLabel.Text = formatTime(pos) .. " / " .. formatTime(total)
+    end
+end
+
+local function stopPreview()
+    if currentPreviewSound then
+        currentPreviewSound:Stop()
+        currentPreviewSound:Destroy()
+        currentPreviewSound = nil
+    end
+    if sliderConnection then 
+        sliderConnection:Disconnect() 
+        sliderConnection = nil 
+    end
+    sliderFill.Size = UDim2.new(0,0,1,0)
+    timeLabel.Text = "0:00 / 0:00"
+    nowPlaying.Text = "Nothing playing"
+    playBtn.Text = "▶ PLAY"
+end
+
+local function previewSound(soundId)
+    stopPreview()
+    local sound = Instance.new("Sound")
+    sound.SoundId = "rbxassetid://" .. tostring(soundId):match("%d+")
+    sound.Volume = 0.75
+    sound.Parent = SoundService
+    currentPreviewSound = sound
+    sound:Play()
+
+    nowPlaying.Text = "Now Playing:\n" .. tostring(soundId)
+    playBtn.Text = "⏸ PAUSE"
+    sliderConnection = RunService.Heartbeat:Connect(updateSlider)
+
+    sound.Ended:Connect(function()
+        if currentPreviewSound == sound then stopPreview() end
+    end)
+end
+
+sliderTrack.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        local function seek()
+            if currentPreviewSound and currentPreviewSound.TimeLength > 0 then
+                local progress = math.clamp((UserInputService:GetMouseLocation().X - sliderTrack.AbsolutePosition.X) / sliderTrack.AbsoluteSize.X, 0, 1)
+                currentPreviewSound.TimePosition = currentPreviewSound.TimeLength * progress
+            end
+        end
+        seek()
+        local conn = UserInputService.InputChanged:Connect(seek)
+        UserInputService.InputEnded:Connect(function() conn:Disconnect() end)
+    end
+end)
+
+copyIdBtn.MouseButton1Click:Connect(function()
+    local id = previewInput.Text:match("%d+") or (currentPreviewSound and currentPreviewSound.SoundId:match("%d+"))
+    if id and setclipboard then
+        setclipboard(id)
+        setToast("Copied ID: " .. id, true)
+    end
+end)
+
+playBtn.MouseButton1Click:Connect(function()
+    if currentPreviewSound and currentPreviewSound.IsPlaying then
+        currentPreviewSound:Pause()
+        playBtn.Text = "▶ RESUME"
+    elseif currentPreviewSound then
+        currentPreviewSound:Resume()
+        playBtn.Text = "⏸ PAUSE"
+    elseif previewInput.Text ~= "" then
+        previewSound(previewInput.Text)
+    end
+end)
+
+stopBtn.MouseButton1Click:Connect(stopPreview)
+
+-- ==================== LOGGER ENTRY ====================
+local function createEntry(soundId, ownerName, soundName)
+    local entry = Instance.new("Frame")
+    entry.Size = UDim2.new(1, -12, 0, ENTRY_HEIGHT)
+    entry.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+    entry.Parent = scroll
+    entry.BackgroundTransparency = 1
+
+    Instance.new("UICorner", entry).CornerRadius = UDim.new(0, 14)
+    local stroke = Instance.new("UIStroke", entry)
+    stroke.Color = Color3.fromRGB(70, 70, 75)
+    stroke.Thickness = 1
+
+    TweenService:Create(entry, TweenInfo.new(0.4, Enum.EasingStyle.Quint), {BackgroundTransparency = 0}):Play()
+
+    entry.MouseEnter:Connect(function()
+        TweenService:Create(entry, TweenInfo.new(0.25), {BackgroundColor3 = Color3.fromRGB(40, 40, 45)}):Play()
+    end)
+    entry.MouseLeave:Connect(function()
+        TweenService:Create(entry, TweenInfo.new(0.25), {BackgroundColor3 = Color3.fromRGB(28, 28, 32)}):Play()
+    end)
+
+    local thumb = Instance.new("ImageLabel", entry)
+    thumb.Size = UDim2.new(0, 58, 0, 58)
+    thumb.Position = UDim2.new(0, 14, 0.5, -29)
+    thumb.BackgroundTransparency = 1
+    thumb.Image = "rbxthumb://type=Asset&id=" .. tostring(soundId):match("%d+") .. "&w=150&h=150"
+    Instance.new("UICorner", thumb).CornerRadius = UDim.new(0, 10)
+
+    local titleLabel = Instance.new("TextLabel", entry)
+    titleLabel.Size = UDim2.new(1, -200, 0.48, 0)
+    titleLabel.Position = UDim2.new(0, 86, 0, 10)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Text = ownerName .. " • " .. (soundName or "")
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.TextColor3 = Color3.fromRGB(240, 240, 245)
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextSize = 15
+    titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local idLabel = Instance.new("TextLabel", entry)
+    idLabel.Size = UDim2.new(1, -200, 0.52, 0)
+    idLabel.Position = UDim2.new(0, 86, 0.48, 0)
+    idLabel.BackgroundTransparency = 1
+    idLabel.Text = tostring(soundId)
+    idLabel.TextXAlignment = Enum.TextXAlignment.Left
+    idLabel.TextColor3 = Color3.fromRGB(180, 180, 185)
+    idLabel.Font = Enum.Font.Gotham
+    idLabel.TextSize = 13.5
+
+    local previewBtn = Instance.new("TextButton", entry)
+    previewBtn.Size = UDim2.new(0, 78, 0, 40)
+    previewBtn.Position = UDim2.new(1, -172, 0.5, -20)
+    previewBtn.BackgroundColor3 = Color3.fromRGB(70, 130, 200)
+    previewBtn.Text = "▶ PREVIEW"
+    previewBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    previewBtn.Font = Enum.Font.GothamBold
+    previewBtn.TextSize = 13.5
+    Instance.new("UICorner", previewBtn).CornerRadius = UDim.new(0, 8)
+
+    local copyBtn = Instance.new("TextButton", entry)
+    copyBtn.Size = UDim2.new(0, 78, 0, 40)
+    copyBtn.Position = UDim2.new(1, -88, 0.5, -20)
+    copyBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 85)
+    copyBtn.Text = "COPY"
+    copyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    copyBtn.Font = Enum.Font.GothamBold
+    copyBtn.TextSize = 14
+    Instance.new("UICorner", copyBtn).CornerRadius = UDim.new(0, 8)
+
+    previewBtn.MouseButton1Click:Connect(function()
+        previewInput.Text = tostring(soundId)
+        previewSound(soundId)
+        switchTab(false)
+    end)
+
+    copyBtn.MouseButton1Click:Connect(function()
+        local num = tostring(soundId):match("%d+")
+        if setclipboard then setclipboard(num) end
+        setToast("Copied " .. num, true)
+    end)
+end
+
+-- Button Functions
+btnClose.MouseButton1Click:Connect(function()
+    stopPreview()
+    screenGui.Enabled = false
+end)
+
+btnClear.MouseButton1Click:Connect(function()
+    stopPreview()
+    scroll:ClearAllChildren()
+    lastSeen = {}
+    seenIDs = {}
+    setToast("List cleared")
+end)
+
+btnCopyAll.MouseButton1Click:Connect(function()
+    local ids = {}
+    for _, v in pairs(scroll:GetChildren()) do
+        if v:IsA("Frame") then
+            for _, ch in pairs(v:GetDescendants()) do
+                if ch:IsA("TextLabel") and ch.Text:match("%d+") then
+                    table.insert(ids, ch.Text:match("%d+"))
+                    break
+                end
+            end
+        end
+    end
+    if #ids == 0 then return setToast("No IDs to copy") end
+    local all = table.concat(ids, "\n")
+    if setclipboard then
+        setclipboard(all)
+        setToast("Copied all IDs")
+    end
+end)
+
+btnToggle.MouseButton1Click:Connect(function()
+    content.Visible = not content.Visible
+    btnToggle.Text = content.Visible and "−" or "+"
+end)
+
+-- Dragging
+local dragging = false
+local dragInput = nil
+local dragStart = nil
+local startPos = nil
+
+panel.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = panel.Position
+        local conn = input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                conn:Disconnect()
+            end
+        end)
+    end
+end)
+
+panel.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+-- ==================== SOUND DETECTION ====================
+local function findBoomboxOwner(sound)
+    local cur = sound
+    for _ = 1, 6 do
+        if not cur then break end
+        if cur:IsA("Tool") and cur.Name:lower():find("boom") then
+            local char = cur.Parent
+            if char and char:IsA("Model") then
+                local p = Players:GetPlayerFromCharacter(char)
+                if p then return p, cur end
+            end
+            return nil, cur
+        end
+        cur = cur.Parent
+    end
+    return nil, nil
+end
+
+local function handlePotentialSound(sound)
+    if not sound or not sound:IsA("Sound") or not sound.SoundId or sound.SoundId == "" then return end
+    
+    local soundIdNum = tonumber(sound.SoundId:match("%d+"))
+    if soundIdNum and blacklistedIDs[soundIdNum] then return end
+    
+    local soundIdStr = tostring(sound.SoundId)
+    if seenIDs[soundIdStr] then return end
+
+    local function tryAdd()
+        local owner, source = findBoomboxOwner(sound)
+        
+        if owner == player then return end
+        
+        if not (owner or (source and tostring(source):lower():find("boom"))) then return end
+        
+        -- Changed to DisplayName
+        local ownerName = owner and owner.DisplayName or (source and source.Name) or "Unknown"
+        
+        local key = soundIdStr .. "|" .. ownerName
+        local now = os.time()
+
+        if lastSeen[key] and (now - lastSeen[key] < RECENT_IGNORE_SECONDS) then return end
+
+        lastSeen[key] = now
+        seenIDs[soundIdStr] = true
+        createEntry(sound.SoundId, ownerName, sound.Name)
+    end
+
+    if sound.IsPlaying then
+        tryAdd()
+    else
+        local conn = sound:GetPropertyChangedSignal("IsPlaying"):Connect(function()
+            if sound.IsPlaying then
+                tryAdd()
+                conn:Disconnect()
+            end
+        end)
+    end
+end
+
+for _, v in pairs(workspace:GetDescendants()) do
+    if v:IsA("Sound") and v.SoundId ~= "" then
+        task.delay(0.05, function() handlePotentialSound(v) end)
+    end
+end
+
+workspace.DescendantAdded:Connect(function(desc)
+    if desc:IsA("Sound") then
+        task.delay(0.05, function() pcall(handlePotentialSound, desc) end)
+    end
+end)
+
+-- Search
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    local term = searchBox.Text:lower()
+    for _, child in pairs(scroll:GetChildren()) do
+        if child:IsA("Frame") then
+            local label = child:FindFirstChildWhichIsA("TextLabel")
+            child.Visible = term == "" or (label and label.Text:lower():find(term))
+        end
+    end
+end)
+
+setToast("Horriks Audio Logger")
